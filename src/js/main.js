@@ -5,7 +5,7 @@ window.onload = function () {
     config = {
         type: Phaser.WEBGL,
         pixelArt: true,
-        roundPixels: false,
+        roundPixels: true,
         scale: {
             mode: Phaser.Scale.FIT,// Phaser.Scale.FIT || Phaser.Scale.RESIZE
             autoCenter: Phaser.Scale.CENTER_BOTH,
@@ -18,17 +18,20 @@ window.onload = function () {
         scene: [Preload, MainMenu, BaseScene, UI]
     }
 
-    loadFont("m3x6", "resources/fonts/m3x6.ttf");
-    loadFont("BetterPixelsAcce", "resources/fonts/BetterPixelsAcce.ttf");
-
-    game = new Phaser.Game(config);
+    Promise.all([
+        loadFont("m3x6", "resources/fonts/m3x6.ttf"),
+        loadFont("BetterPixelsAcce", "resources/fonts/BetterPixelsAcce.ttf?v=2")
+    ]).finally(function () {
+        game = new Phaser.Game(config);
+    });
 }
 
 //https://stackoverflow.com/questions/51217147/how-to-use-a-local-font-in-phaser-3
 function loadFont(name, url) {
     var newFont = new FontFace(name, `url(${url})`);
-    newFont.load().then(function (loaded) {
+    return newFont.load().then(function (loaded) {
         document.fonts.add(loaded);
+        return loaded;
     }).catch(function (error) {
         return error;
     });

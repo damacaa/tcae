@@ -56,13 +56,14 @@ class Player extends Phaser.GameObjects.Sprite {
 
     this.PlayAnim('idle', true);
 
-    this.speed = 15;
+    this.speed = 28;
     this.dirX = 0;
     this.dirY = 0;
     this.way = [];
     this.steps = [];
     this.carriesTrash = false;
     this.trashId = 0;
+    this.trashPatient = null;
     this.firstBag = false;
     this.secondBag = false;
   }
@@ -76,16 +77,20 @@ class Player extends Phaser.GameObjects.Sprite {
     }
 
     this.item = item;
-    this.foundRoute = true;
+    this.foundRoute = false;
     this.way = [];
     this.steps = [];
+
+    if (!world || endX < 0 || endX >= world.length || endY < 0 || endY >= world[0].length) {
+      return;
+    }
 
     if (world[endX][endY] == 0) {
       let columns = world.length;
       let rows = world[0].length;
 
-      let startX = Math.round(this.x / 16);
-      let startY = Math.round(this.y / 16);
+      let startX = Math.round((this.x - 8) / 16);
+      let startY = Math.round((this.y + 8) / 16);
 
       startX = Math.max(0, startX);
       startY = Math.max(0, startY);
@@ -199,19 +204,48 @@ class Player extends Phaser.GameObjects.Sprite {
     //console.log(":(");
   }
 
+  StopMoving() {
+    this.way = [];
+    this.item = null;
+    this.dirX = 0;
+    this.dirY = 0;
+    this.foundRoute = false;
+    if (this.showWay) {
+      for (let s of this.steps) {
+        s.destroy();
+      }
+      this.steps = [];
+    }
+    this.PlayAnim('idle', true);
+  }
+
   Update(time, delta) {
     if (!this.scene || !this.foundRoute) { return; }
 
+    let clampedDelta = Math.min(delta, 50);
+    let step = (clampedDelta * this.speed) / 100;
+
     if (this.way.length >= 1) {
       let idx = this.way.length - 1;
-      let x = Math.abs(this.way[idx].x - this.x) > 4;
-      let y = Math.abs(this.way[idx].y - this.y) > 4;
+      let target = this.way[idx];
+      let difX = target.x - this.x;
+      let difY = target.y - this.y;
+      let dist = Math.hypot(difX, difY);
 
-      if (x || y) {
+      if (dist <= step || dist <= 0.5) {
+        this.x = target.x;
+        this.y = target.y;
+        this.way.pop();
+        if (this.showWay && this.steps.length > 0) {
+          let s = this.steps.pop();
+          if (s) s.destroy();
+        }
+        if (this.way.length >= 1) {
+          this.PlayAnim("walk", true);
+        }
+      } else {
         this.PlayAnim("walk", true);
-        if (x) {
-          let difX = this.way[idx].x - this.x;
-
+        if (Math.abs(difX) > 0.5) {
           if (difX > 0) {
             this.dirX = 1;
             this.flipX = false;
@@ -221,36 +255,25 @@ class Player extends Phaser.GameObjects.Sprite {
             this.flipX = true;
             this.setOrigin(0.6, 0.5);
           }
-        } else { this.dirX = 0; }
-        if (y) {
-          let difY = this.way[idx].y - this.y;
-
-          if (difY > 0) {
-            this.dirY = 1;
-          } else {
-            this.dirY = -1;
-          }
-        } else { this.dirY = 0; }
-      } else {
-        this.way.pop()
-        if (this.showWay) {
-          this.steps[idx].destroy();
-          this.steps.pop();
+        } else {
+          this.dirX = 0;
         }
-      }
+        this.dirY = difY > 0 ? 1 : (difY < 0 ? -1 : 0);
 
+        this.x += (difX / dist) * step;
+        this.y += (difY / dist) * step;
+      }
     } else {
       this.dirX = 0;
       this.dirY = 0;
+      this.foundRoute = false;
       this.PlayAnim('idle', true);
       if (this.item) {
-        this.item.Interact();
+        let targetItem = this.item;
         this.item = null;
+        targetItem.Interact();
       }
     }
-
-    this.x += delta * this.speed * this.dirX / 100;
-    this.y += delta * this.speed * this.dirY / 100;
   }
 
   PlayAnim(key, bool) {
@@ -275,18 +298,28 @@ class Player extends Phaser.GameObjects.Sprite {
   PutOn(idx) {
     let succes = !this.garments[idx].visible;
     this.garments[idx].visible = true;
+    if (ui) ui.UpdateStatusHUD();
     return succes;
   }
 
   Remove(idx) {
     this.garments[idx].visible = false;
+    if (ui) ui.UpdateStatusHUD();
   }
 
   Wears(idx) {
-    if (idx > this.garments.length)
+    if (idx < 0 || idx >= this.garments.length)
       return false;
 
     return this.garments[idx].visible;
+  }
+
+  WornCount() {
+    let count = 0;
+    for (const g of this.garments) {
+      if (g.visible) count++;
+    }
+    return count;
   }
 
   WearsAnyClothes() {
@@ -300,31 +333,32 @@ class Player extends Phaser.GameObjects.Sprite {
     for (const g of this.garments) {
       g.visible = false;
     }
+    if (ui) ui.UpdateStatusHUD();
   }
 
-  CarryTrash(illnessType) {
+  CarryTrash(illnessType, patient = null) {
     this.carriesTrash = true;
-    switch (illnessType) {
-      case 0:
-      case 2:
-      case 3:
-      case 4:
-        this.trashId = 3;
-        break;
-
-      default:
-        this.trashId = 1;
-        break;
+    this.trashPatient = patient;
+    let proto = ISOLATION_PROTOCOLS[illnessType];
+    this.trashId = proto ? proto.container : 1;
+    if (ui) {
+      ui.EnableTrashIcon();
+      ui.UpdateStatusHUD();
     }
-    ui.EnableTrashIcon();
-    this.play("idle", true);
+    this.PlayAnim("idle", true);
   }
 
   ThrowTrash() {
     this.trashId = 0;
+    this.trashPatient = null;
     this.firstBag = false;
     this.secondBag = false;
     this.carriesTrash = false;
+    if (ui) {
+      ui.DisableTrashIcon();
+      ui.UpdateStatusHUD();
+    }
+    this.PlayAnim("idle", true);
   }
 }
 

@@ -1,9 +1,21 @@
-body {
+html, body {
+  width: 100%;
+  height: 100%;
   font-family: 'Roboto', sans-serif;
   font-size: 1rem;
-  align-items: center;
   background-color: #a8ccd8;
   margin: 0px;
+  padding: 0px;
+  overflow: hidden;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+canvas {
+  display: block;
+  touch-action: none;
 }
 
 h1 {
@@ -15,8 +27,3 @@ p {
   font-size: 10pt;
   color: white;
 }
-
-/*@font-face {
-  font-family: BetterPixelsAcce;
-  src: url('./BetterPixelsAcce.ttf');
-}*/

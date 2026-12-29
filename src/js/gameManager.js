@@ -1,10 +1,62 @@
 const MAX_PATIENTS = 4;
+
 class GameManager {
 
     constructor(scene) {
         this.scene = scene;
         this.Reset();
         this.scene.entities.push(this);
+    }
+
+    GenerateBalancedTypes(count) {
+        // Always include one 'first' isolation (Protector) and at least one 'last' isolation
+        // (Estricte or Cutaneomucós), then fill remaining slots with distinct remaining types.
+        let firstTypes = [];
+        let lastTypes = [];
+        let otherTypes = [];
+
+        for (let t = 0; t < illnessTypes.length; t++) {
+            let group = ISOLATION_PROTOCOLS[t] ? ISOLATION_PROTOCOLS[t].orderGroup : "middle";
+            if (group === "first") firstTypes.push(t);
+            else if (group === "last") lastTypes.push(t);
+            else otherTypes.push(t);
+        }
+
+        let chosen = [];
+        if (firstTypes.length > 0 && chosen.length < count) {
+            chosen.push(firstTypes[Math.floor(Math.random() * firstTypes.length)]);
+        }
+        if (lastTypes.length > 0 && chosen.length < count) {
+            chosen.push(lastTypes[Math.floor(Math.random() * lastTypes.length)]);
+        }
+
+        let pool = [];
+        for (let t = 0; t < illnessTypes.length; t++) {
+            if (!chosen.includes(t)) pool.push(t);
+        }
+        // Fisher-Yates shuffle pool
+        for (let i = pool.length - 1; i > 0; i--) {
+            let j = Math.floor(Math.random() * (i + 1));
+            let tmp = pool[i];
+            pool[i] = pool[j];
+            pool[j] = tmp;
+        }
+        while (chosen.length < count) {
+            if (pool.length > 0) {
+                chosen.push(pool.pop());
+            } else {
+                chosen.push(Math.floor(Math.random() * illnessTypes.length));
+            }
+        }
+
+        // Fisher-Yates shuffle final order across rooms H1-H4
+        for (let i = chosen.length - 1; i > 0; i--) {
+            let j = Math.floor(Math.random() * (i + 1));
+            let tmp = chosen[i];
+            chosen[i] = chosen[j];
+            chosen[j] = tmp;
+        }
+        return chosen;
     }
 
     Reset() {
@@ -14,208 +66,340 @@ class GameManager {
         this.treatedPatients = [];
         this.washedHands = false;
         this.washedHandsAntiseptic = false;
+        this.tooManyMistakes = false;
 
+        let balancedTypes = this.GenerateBalancedTypes(MAX_PATIENTS);
         for (let index = 0; index < MAX_PATIENTS; index++) {
-            this.patients.push(new PatientInfo());
+            this.patients.push(new PatientInfo(balancedTypes[index]));
         }
 
         for (let i = 0; i < MAX_PATIENTS; i++) {
             this.scene.rooms.push(new Room(this.scene, 112 + (128 * i), 0, this.patients[i], i));
         }
+
+        if (ui) {
+            ui.UpdateStatusHUD();
+        }
+    }
+
+    ResetHands() {
+        this.washedHands = false;
+        this.washedHandsAntiseptic = false;
+        if (ui) {
+            ui.UpdateStatusHUD();
+        }
     }
 
     Update(time, delta) {
-        if (this.mistakesToShow.length > 0 && !ui.showingMessage) {
-            ui.ShowMessage(this.mistakesToShow[0]);
+        if (this.mistakesToShow.length > 0 && ui && !ui.showingMessage && !this.scene.pause) {
+            ui.ShowMessage(this.mistakesToShow[0], "warning");
             this.mistakesToShow.shift();
         }
     }
 
     CheckMistakesGoingIn(patient, player) {
-        //Cuando sale de la habitación se llama a esta función y se le pasa el paciente
-        let checks = [];
-        let garments = ["la bata", "les calçes", "les ulleres", "la mascareta", "el barret", "els guants"];
-        //                bata   calzas gafas  mascar gorro guantes
-        // último check: jabón antiséptico
-        switch (patient.illnessType) {
-            case 0:
-                checks = [true, true, false, true, true, true, true]
-                break;
-            case 1:
-                checks = [true, true, false, true, true, true, true] //Ulleres might be true
-                break;
-            case 2:
-                checks = [false, false, false, true, false, true, false]
-                break;
-            case 3:
-                checks = [true, false, false, false, false, true, true]
-                break;
-            case 4:
-                checks = [true, false, false, true, false, true, true]
-                break;
-            default:
-                checks = [false, false, false, false, false, false, false]
-                break;
-        }
+        let proto = ISOLATION_PROTOCOLS[patient.illnessType];
+        let checks = proto ? proto.checks : [false, false, false, false, false, false, false];
+        let roomLabel = patient.room ? "Hab. " + (patient.room.id + 1) : "Habitació";
+        let isolationName = illnessTypes[patient.illnessType] || "Desconegut";
+        let ppeSummary = FormatRequiredPPE(patient.illnessType);
+        let soapNeeded = FormatSoapNeeded(patient.illnessType);
 
-        // ropa
+        // Roba (EPI)
         for (let index = 0; index <= 5; index++) {
             if (!player.Wears(index) && checks[index]) {
                 this.AddMistake({
-                    "mistake": "No portaves " + garments[index],
-                    "val": 1
+                    "mistake": roomLabel + ": no portaves " + GARMENT_ARTICLES[index],
+                    "val": 1,
+                    "category": "Equipació",
+                    "details": {
+                        "context": roomLabel,
+                        "illness": patient.illness,
+                        "isolation": isolationName,
+                        "done": "Has entrat sense " + GARMENT_ARTICLES[index] + ".",
+                        "expected": "Calia posar-se " + GARMENT_ARTICLES[index] + ". EPI necessari: " + ppeSummary + "."
+                    }
                 });
             } else if (player.Wears(index) && !checks[index]) {
                 this.AddMistake({
-                    "mistake": "No necessitaves " + garments[index],
-                    "val": 0
+                    "mistake": roomLabel + ": no necessitaves " + GARMENT_ARTICLES[index],
+                    "val": 0,
+                    "category": "Equipació",
+                    "details": {
+                        "context": roomLabel,
+                        "illness": patient.illness,
+                        "isolation": isolationName,
+                        "done": "Has entrat amb " + GARMENT_ARTICLES[index] + " posat.",
+                        "expected": "No calia " + GARMENT_ARTICLES[index] + ". EPI necessari: " + ppeSummary + "."
+                    }
                 });
             }
         }
 
-        // lavado de manos
+        // Llavat de mans
         if (!this.washedHands) {
             this.AddMistake({
-                "mistake": "No t'has llavat les mans!",
-                "val": 1
+                "mistake": roomLabel + ": no t'has llavat les mans!",
+                "val": 1,
+                "category": "Mans",
+                "details": {
+                    "context": roomLabel,
+                    "illness": patient.illness,
+                    "isolation": isolationName,
+                    "done": "Has entrat sense llavar-te les mans.",
+                    "expected": "Llavar-te les mans abans de vestir-te amb " + soapNeeded + "."
+                }
             });
-        }
-        else {
-            // tipo de jabón
+        } else {
             if (!this.washedHandsAntiseptic && checks[6]) {
                 this.AddMistake({
-                    "mistake": "No has utilitzat el sabó antisèptic",
-                    "val": 1
+                    "mistake": roomLabel + ": no has utilitzat el sabó antisèptic",
+                    "val": 1,
+                    "category": "Mans",
+                    "details": {
+                        "context": roomLabel,
+                        "illness": patient.illness,
+                        "isolation": isolationName,
+                        "done": "T'has llavat les mans amb sabó normal.",
+                        "expected": "Calia utilitzar sabó antisèptic abans de vestir-te."
+                    }
                 });
             } else if (this.washedHandsAntiseptic && !checks[6]) {
                 this.AddMistake({
-                    "mistake": "No necessitaves el sabó antisèptic",
-                    "val": 0
+                    "mistake": roomLabel + ": no necessitaves el sabó antisèptic",
+                    "val": 0,
+                    "category": "Mans",
+                    "details": {
+                        "context": roomLabel,
+                        "illness": patient.illness,
+                        "isolation": isolationName,
+                        "done": "T'has llavat les mans amb sabó antisèptic.",
+                        "expected": "Amb sabó normal era suficient per a aquest aïllament."
+                    }
                 });
             }
         }
 
-        //Check if player has visited this room in a wrong order
-        if (patient.illnessType == 1)// protector debe ser el primero
-        {
+        // Ordre d'atenció als pacients (regit per ISOLATION_PROTOCOLS.orderGroup)
+        let currentGroup = proto ? proto.orderGroup : "middle";
+        if (currentGroup === "first") {
             for (let i = 0; i < this.treatedPatients.length; i++) {
                 let otherPatient = this.treatedPatients[i];
-                if (otherPatient.illnessType != 1) {
+                let otherProto = ISOLATION_PROTOCOLS[otherPatient.illnessType];
+                if (!otherProto || otherProto.orderGroup !== "first") {
+                    let otherRoom = otherPatient.room ? "Hab. " + (otherPatient.room.id + 1) + ": " : "";
                     this.AddMistake({
-                        "mistake": "No has seguit l'ordre correcte per a atendre als pacients. Protector sempre primer.",
-                        "val": 1
+                        "mistake": "Ordre incorrecte: el pacient protector (" + roomLabel + ") ha d'anar sempre primer.",
+                        "val": 1,
+                        "category": "Ordre",
+                        "details": {
+                            "context": roomLabel,
+                            "illness": patient.illness,
+                            "isolation": isolationName,
+                            "done": "Has atés abans " + otherRoom + otherPatient.illness + " (" + illnessTypes[otherPatient.illnessType] + ").",
+                            "expected": "Atendre sempre primer els pacients amb aïllament protector."
+                        }
                     });
-
                     break;
                 }
             }
-        } else if (patient.illnessType == 0 || patient.illnessType == 4)// estricto y cutaneomucoso deben ser los últimos
-        {
-            let isLast = this.treatedPatients.length == 3;
-
-            if (!isLast) {
-                // TODO: check remaining patients, find the list somehow
-            }
-
-        } else {
-            // el resto, simplemente comprueba que no ha entrado antes en un estricto o cutaneomucoso
+        } else if (currentGroup === "middle") {
             for (let i = 0; i < this.treatedPatients.length; i++) {
                 let otherPatient = this.treatedPatients[i];
-                if (otherPatient.illnessType == 0 || otherPatient.illnessType == 4) {
+                let otherProto = ISOLATION_PROTOCOLS[otherPatient.illnessType];
+                if (otherProto && otherProto.orderGroup === "last") {
+                    let otherRoom = otherPatient.room ? "Hab. " + (otherPatient.room.id + 1) + ": " : "";
                     this.AddMistake({
-                        "mistake": "No has seguit l'ordre correcte per a atendre als pacients. Estricte i cutaneomucós sempre al final.",
-                        "val": 1
+                        "mistake": "Ordre incorrecte: els pacients estricte i cutaneomucós han d'anar sempre al final.",
+                        "val": 1,
+                        "category": "Ordre",
+                        "details": {
+                            "context": roomLabel,
+                            "illness": patient.illness,
+                            "isolation": isolationName,
+                            "done": "Has entrat ací després d'atendre " + otherRoom + otherPatient.illness + " (" + illnessTypes[otherPatient.illnessType] + ").",
+                            "expected": "Deixar sempre els aïllaments estricte i cutaneomucós per al final."
+                        }
                     });
-
                     break;
                 }
             }
         }
 
-        this.treatedPatients.push(patient);
-    }
-
-    CheckMistakesGoingOut(patient, player) {
-
-        if (patient.illnessType != 1 && player.carriesTrash && !player.firstBag) {
-            this.AddMistake({
-                "mistake": "No has usado la primera bolsa",
-                "val": 0
-            });
+        if (!this.treatedPatients.includes(patient)) {
+            this.treatedPatients.push(patient);
         }
-
-        this.UpdateUI();
     }
 
     CheckTrash(index, player) {
         if (!player.carriesTrash) {
-            return;
+            if (ui) {
+                ui.ShowMessage("No portes brossa per a tirar", "info");
+            }
+            return false;
         }
 
+        let tp = player.trashPatient;
+        let proto = tp ? ISOLATION_PROTOCOLS[tp.illnessType] : null;
+        let needsDoubleBag = proto ? proto.doubleBag : (player.trashId != 1);
+        let roomLabel = tp && tp.room ? "Hab. " + (tp.room.id + 1) : "Residus";
+        let illness = tp ? tp.illness : null;
+        let isolation = tp ? illnessTypes[tp.illnessType] : null;
+
+        let correct = true;
         if (index != player.trashId) {
+            correct = false;
             this.AddMistake({
-                "mistake": "Contenidor incorrecte",
-                "val": 1
+                "mistake": "Contenidor incorrecte (has usat el tipus " + index + ", tocava el tipus " + player.trashId + ")",
+                "val": 1,
+                "category": "Residus",
+                "details": {
+                    "context": roomLabel,
+                    "illness": illness,
+                    "isolation": isolation,
+                    "done": "Has tirat la brossa al contenidor tipus " + index + ".",
+                    "expected": "Tirar-la al " + FormatContainerExpected(player.trashId) + "."
+                }
             });
         }
 
-        if (index != 1 && !player.secondBag) {
+        if (needsDoubleBag && !player.secondBag) {
+            correct = false;
             this.AddMistake({
-                "mistake": "No has usat la segona bossa",
-                "val": 0
+                "mistake": "No has usat la segona bossa abans de tirar la brossa",
+                "val": 0,
+                "category": "Residus",
+                "details": {
+                    "context": roomLabel,
+                    "illness": illness,
+                    "isolation": isolation,
+                    "done": "Has tirat la brossa sense posar-la en la segona bossa.",
+                    "expected": "Usar el poal de fora o de l'avantsala (2a bossa) abans dels contenidors."
+                }
             });
         }
 
         player.ThrowTrash();
+        if (ui) {
+            ui.DisableTrashIcon();
+            ui.UpdateStatusHUD();
+            if (correct) {
+                ui.ShowMessage("Brossa depositada correctament!", "success");
+            }
+        }
+        return true;
     }
 
     CheckRoomMistakes(pressures, roomTypes) {
+        let feedback = [];
         for (let i = 0; i < this.scene.rooms.length; i++) {
-            if (pressures[i] != this.scene.rooms[i].pressure) {
+            let room = this.scene.rooms[i];
+            let patient = room.patient;
+            let roomNum = i + 1;
+            let roomLabel = "Hab. " + roomNum;
+            let isolationName = illnessTypes[patient.illnessType] || "Desconegut";
+            let chosenPressure = PRESSURE_LABELS[pressures[i]] || "Sense pressió";
+            let expectedPressure = PRESSURE_LABELS[room.pressure] || "Sense pressió";
+            let chosenType = roomTypes[i] ? "Amb avantsala" : "Sense avantsala";
+            let expectedType = room.hasAnteroom ? "Amb avantsala" : "Sense avantsala";
+
+            if (pressures[i] != room.pressure) {
+                let msg = roomLabel + ": pressió incorrecta (has posat: " + chosenPressure + ")";
+                feedback.push(msg);
                 this.AddMistake({
-                    "mistake": "La pressió de l'habitació " + (i + 1) + " no és correcta",
-                    "val": 0
-                });
+                    "mistake": msg,
+                    "val": 0,
+                    "category": "Habitacions",
+                    "details": {
+                        "context": roomLabel,
+                        "illness": patient.illness,
+                        "isolation": isolationName,
+                        "done": "Has assignat pressió: " + chosenPressure + ".",
+                        "expected": "Calia assignar pressió: " + expectedPressure + "."
+                    }
+                }, true);
             }
 
-            if (roomTypes[i] != this.scene.rooms[i].hasAnteroom) {
+            if (Boolean(roomTypes[i]) != Boolean(room.hasAnteroom)) {
+                let msg = roomLabel + ": habitació incorrecta (has posat: " + chosenType + ")";
+                feedback.push(msg);
                 this.AddMistake({
-                    "mistake": "No has triat l'habitació correcta per al pacient " + (i + 1),
-                    "val": 0
-                });
+                    "mistake": msg,
+                    "val": 0,
+                    "category": "Habitacions",
+                    "details": {
+                        "context": roomLabel,
+                        "illness": patient.illness,
+                        "isolation": isolationName,
+                        "done": "Has assignat: " + chosenType + ".",
+                        "expected": "Calia assignar: " + expectedType + "."
+                    }
+                }, true);
             }
         }
+        return feedback;
     }
 
     WashHands(antiseptic, wearsAnyClothes) {
         if (wearsAnyClothes) {
+            let worn = [];
+            if (this.scene && this.scene.player) {
+                for (let i = 0; i <= 5; i++) {
+                    if (this.scene.player.Wears(i)) {
+                        worn.push(GARMENT_NAMES[i]);
+                    }
+                }
+            }
+            let wornStr = worn.length > 0 ? " (" + worn.join(", ") + ")" : "";
             this.AddMistake({
                 "mistake": "T'has llavat les mans després d'haver-te vestit",
-                "val": 0
-            });
+                "val": 0,
+                "category": "Mans",
+                "details": {
+                    "context": "Protocol general",
+                    "illness": null,
+                    "isolation": null,
+                    "done": "T'has llavat les mans amb l'EPI ja posat" + wornStr + ".",
+                    "expected": "Llavar-te sempre les mans abans de posar-te qualsevol peça de l'EPI."
+                }
+            }, true);
+            if (ui) {
+                ui.ShowMessage("Avís: t'has llavat les mans amb l'EPI posat!", "warning");
+            }
+        } else if (ui) {
+            ui.ShowMessage(
+                antiseptic ? "Mans llavades amb sabó antisèptic" : "Mans llavades amb sabó normal",
+                "success"
+            );
         }
 
-        this.washedHands = true; ////////////SARA HA ESCRITO AQUI
-        if (antiseptic) {
-            console.log("Washing hands with antiseptic");
-            this.washedHandsAntiseptic = true;
-        } else {
-            console.log("Washing hands");
+        this.washedHands = true;
+        this.washedHandsAntiseptic = Boolean(antiseptic);
+        if (ui) {
+            ui.UpdateStatusHUD();
         }
+    }
+
+    GetCriticalMistakes() {
+        return this.mistakes.filter(m => m["val"] > 0);
+    }
+
+    GetMinorMistakes() {
+        return this.mistakes.filter(m => m["val"] == 0);
     }
 
     GetMistakesString() {
         let s = "";
         for (let i = 0; i < this.mistakes.length; i++) {
-            s += this.mistakes[i]["mistake"] + "\n";
+            let prefix = this.mistakes[i]["val"] > 0 ? "[CRÍTIC] " : "[AVÍS] ";
+            s += prefix + this.mistakes[i]["mistake"] + "\n";
         }
         return s;
     }
 
-    AddMistake(mistake) {
-        if (mistake["val"] == 0) {
+    AddMistake(mistake, skipToast = false) {
+        if (mistake["val"] == 0 && !skipToast) {
             this.mistakesToShow.push(mistake["mistake"]);
-        } else {
         }
         this.mistakes.push(mistake);
     }

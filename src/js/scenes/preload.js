@@ -69,16 +69,27 @@ class Preload extends Phaser.Scene {
 
         let progressBar = this.add.graphics();
         let progressBox = this.add.graphics();
-        progressBox.fillStyle(0x222222, 0.8);
-        progressBox.fillRect(240, 270, 320, 50);
+        progressBox.fillStyle(0x222244, 0.85);
+        progressBox.fillRect(90, 128, 300, 18);
 
-        this.load.on('progress', function (value) {//progress //fileProgress //complete
+        let loadingText = this.add.text(240, 108, 'Carregant...', {
+            fontFamily: 'BetterPixelsAcce',
+            fontSize: '16px',
+            color: '#222244',
+            align: 'center'
+        }).setOrigin(0.5);
+
+        this.load.on('progress', function (value) {
             progressBar.clear();
-            progressBar.fillStyle(0xffffff, 1);
-            progressBar.fillRect(250, 280, 300 * value, 30);
+            progressBar.fillStyle(0x4abedf, 1);
+            progressBar.fillRect(94, 132, 292 * value, 10);
         });
 
-        this.load.plugin('rexoutlinepipelineplugin', 'https://raw.githubusercontent.com/rexrainbow/phaser3-rex-notes/master/dist/rexoutlinepipelineplugin.min.js', true);
+        this.load.on('complete', function () {
+            progressBar.destroy();
+            progressBox.destroy();
+            loadingText.destroy();
+        });
     }
 
     create() {
